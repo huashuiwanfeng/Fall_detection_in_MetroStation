@@ -1,0 +1,754 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>乘客跌倒·智能识别报警系统·深职大</title>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.10.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection@2.1.3/dist/pose-detection.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:"Microsoft YaHei","PingFang SC",sans-serif}
+body{background:#050d1a;color:#e2e8f0;padding:16px;background-image: 
+    radial-gradient(circle at 10% 20%, rgba(14, 116, 205, 0.08) 0%, transparent 50%),
+    radial-gradient(circle at 90% 80%, rgba(14, 116, 205, 0.08) 0%, transparent 50%);
+}
+.wrap{max-width:1520px;margin:0 auto}
+
+/* 顶部标题栏 - 地铁风格 */
+.sys-header{
+    background: linear-gradient(90deg, #0a1f3a 0%, #0e2a4d 50%, #0a1f3a 100%);
+    border:1px solid #1e40af;
+    border-radius:8px;
+    padding:14px 24px;
+    margin-bottom:16px;
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    box-shadow: 0 0 20px rgba(30, 64, 175, 0.15);
+}
+.sys-title{
+    display:flex;
+    align-items:center;
+    gap:12px;
+    font-size:22px;
+    font-weight:bold;
+    color:#60a5fa;
+    letter-spacing:2px;
+}
+.sys-title::before{
+    content:"🚇";
+    font-size:24px;
+}
+.station-info{
+    display:flex;
+    gap:24px;
+    font-size:14px;
+    color:#93c5fd;
+}
+.station-info span{display:flex;align-items:center;gap:6px}
+.status-box{
+    padding:7px 18px;
+    border-radius:4px;
+    background:#065f46;
+    color:#6ee7b7;
+    font-weight:bold;
+    font-size:14px;
+    border:1px solid #10b981;
+}
+.status-box.alarm{background:#7f1d1d;color:#fca5a5;border-color:#ef4444;animation:flash 0.4s infinite alternate}
+.status-box.warning{background:#78350f;color:#fcd34d;border-color:#f59e0b}
+.status-box.loading{background:#1e3a8a;color:#93c5fd;border-color:#3b82f6}
+@keyframes flash{0%{opacity:1}100%{opacity:0.35}}
+
+/* 主布局 */
+.main-row{display:grid;grid-template-columns:75% 23%;gap:2%}
+
+/* 视频监控面板 */
+.monitor-panel{
+    background: linear-gradient(180deg, #0a192f 0%, #0f172a 100%);
+    border:1px solid #1e3a8a;
+    border-radius:8px;
+    padding:16px;
+    box-shadow: 0 0 15px rgba(30, 64, 175, 0.1);
+}
+.panel-title{
+    font-size:16px;
+    color:#60a5fa;
+    margin-bottom:12px;
+    padding-bottom:8px;
+    border-bottom:1px solid #1e3a8a;
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+}
+.ctrl-bar{
+    display:flex;
+    gap:10px;
+    margin-bottom:14px;
+    flex-wrap:wrap;
+    align-items:center;
+}
+button{
+    padding:8px 16px;
+    border:none;
+    border-radius:4px;
+    cursor:pointer;
+    font-size:14px;
+    transition:all 0.2s;
+}
+button:hover{opacity:0.85}
+.btn-blue{background:#2563eb;color:#fff}
+.btn-red{background:#dc2626;color:#fff}
+.btn-green{background:#059669;color:#fff}
+.btn-gray{background:#475569;color:#fff}
+.speed-select{
+    padding:7px 10px;
+    background:#1e293b;
+    color:#e2e8f0;
+    border:1px solid #334155;
+    border-radius:4px;
+    font-size:14px;
+}
+.time-display{
+    font-size:13px;
+    color:#94a3b8;
+    margin-left:8px;
+    font-family:monospace;
+}
+
+.video-container{
+    position:relative;
+    background:#000;
+    border-radius:6px;
+    overflow:hidden;
+    width:100%;
+    aspect-ratio:16/9;
+    border:1px solid #1e3a8a;
+}
+video,canvas{
+    position:absolute;
+    top:0;
+    left:0;
+    width:100%;
+    height:100%;
+    object-fit:contain;
+}
+
+/* 图例 */
+.legend{
+    margin-top:12px;
+    display:flex;
+    gap:24px;
+    font-size:13px;
+    color:#94a3b8;
+    padding:8px 12px;
+    background:#0f172a;
+    border-radius:4px;
+    border:1px solid #1e293b;
+}
+.legend-item{display:flex;align-items:center;gap:8px}
+.legend-box{width:16px;height:16px;border-radius:2px;border:2px solid}
+.legend-green{border-color:#22c55e;background:rgba(34, 197, 94, 0.2)}
+.legend-yellow{border-color:#eab308;background:rgba(234, 179, 8, 0.2)}
+.legend-red{border-color:#ef4444;background:rgba(239, 68, 68, 0.2)}
+
+/* 右侧日志面板 */
+.log-panel{
+    background: linear-gradient(180deg, #0a192f 0%, #0f172a 100%);
+    border:1px solid #1e3a8a;
+    border-radius:8px;
+    padding:16px;
+    height:640px;
+    display:flex;
+    flex-direction:column;
+    box-shadow: 0 0 15px rgba(30, 64, 175, 0.1);
+}
+
+/* 侧栏报警框 */
+.alarm-box{
+    display:none;
+    background:#7f1d1d;
+    border:2px solid #ef4444;
+    border-radius:6px;
+    padding:14px;
+    margin-bottom:12px;
+    text-align:center;
+}
+.alarm-box.active{
+    display:block;
+    animation: alarmFlash 0.5s infinite alternate, alarmShake 0.2s infinite alternate;
+}
+@keyframes alarmFlash{
+    from{background:#7f1d1d; box-shadow:0 0 10px rgba(239,68,68,0.5);}
+    to{background:#450a0a; box-shadow:0 0 25px rgba(239,68,68,0.9);}
+}
+@keyframes alarmShake{
+    0%{transform:translateX(-2px);}
+    100%{transform:translateX(2px);}
+}
+.alarm-box h3{
+    color:#fca5a5;
+    font-size:18px;
+    margin-bottom:8px;
+}
+.alarm-box p{
+    color:#fecaca;
+    font-size:13px;
+    margin:4px 0;
+}
+.alarm-box button{
+    margin-top:10px;
+    background:#dc2626;
+    color:white;
+    border:1px solid #fca5a5;
+}
+
+#logList{
+    flex:1;
+    overflow-y:auto;
+    font-size:12px;
+    line-height:1.8;
+    padding-right:4px;
+}
+.log-item{
+    padding:6px 8px;
+    border-bottom:1px solid #1e293b;
+    border-radius:3px;
+    margin-bottom:2px;
+}
+.log-item:hover{background:#1e293b}
+.log-fall{color:#fca5a5;border-left:3px solid #ef4444;padding-left:8px}
+.log-warning{color:#fcd34d;border-left:3px solid #f59e0b;padding-left:8px}
+.log-normal{color:#94a3b8;border-left:3px solid #3b82f6;padding-left:8px}
+.log-error{color:#fb923c;border-left:3px solid #f97316;padding-left:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+    <!-- 顶部系统标题栏 -->
+    <div class="sys-header">
+        <div class="sys-title">乘客跌倒·智能识别报警系统</div>
+        <div class="station-info">
+            <span>📍 站点：留仙洞站</span>
+            <span>🔵 线路：5号线</span>
+            <span>📹 监控点位：站厅B区</span>
+        </div>
+        <div id="sysStatus" class="status-box loading">模型加载中...</div>
+    </div>
+
+    <div class="main-row">
+        <!-- 左侧监控画面 -->
+        <div class="monitor-panel">
+            <div class="panel-title">
+                <span>实时监控画面</span>
+                <span style="font-size:12px;color:#64748b">AI智能分析中</span>
+            </div>
+            
+            <div class="ctrl-bar">
+                <button class="btn-blue" id="uploadBtn">上传监控视频</button>
+                <input type="file" id="videoFile" accept="video/mp4,video/webm,video/mov" hidden>
+                <button class="btn-green" id="camBtn">开启实时摄像头</button>
+                <button class="btn-gray" id="playPauseBtn">暂停</button>
+                <select class="speed-select" id="speedSelect">
+                    <option value="0.5">0.5x</option>
+                    <option value="1" selected>1.0x</option>
+                    <option value="1.5">1.5x</option>
+                    <option value="2">2.0x</option>
+                </select>
+                <span class="time-display" id="timeDisplay">00:00 / 00:00</span>
+                <button class="btn-red" id="stopBtn">停止检测</button>
+                <button class="btn-gray" id="skeletonBtn">隐藏骨骼</button>
+            </div>
+
+            <div class="video-container">
+                <video id="videoEl" autoplay muted playsinline loop></video>
+                <canvas id="drawCanvas"></canvas>
+            </div>
+
+            <div class="legend">
+                <div class="legend-item"><div class="legend-box legend-green"></div>正常站立/行走</div>
+                <div class="legend-item"><div class="legend-box legend-yellow"></div>疑似跌倒（预警）</div>
+                <div class="legend-item"><div class="legend-box legend-red"></div>确认跌倒（报警）</div>
+            </div>
+        </div>
+
+        <!-- 右侧事件日志 -->
+        <div class="log-panel">
+            <div class="panel-title">安防事件日志</div>
+            
+            <!-- 侧栏动态报警框 -->
+            <div class="alarm-box" id="alarmBox">
+                <h3>⚠️ 乘客跌倒报警</h3>
+                <p>报警时间：<span id="alarmTime"></span></p>
+                <p>监控点位：站台B区</p>
+                <button id="ackAlarmBtn">确认警情</button>
+            </div>
+
+            <div id="logList"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+// ========== 全局变量 ==========
+let detector = null;
+let videoEl, canvas, ctx;
+let mediaStream = null;
+let detectRunning = false;
+let showSkeleton = true;
+let modelLoaded = false;
+let fallConfirmCount = 0;
+const FALL_CONFIRM_FRAMES = 10; // 连续10帧确认才报警，适配地铁场景防误报
+
+// 报警音效
+const alarmAudio = new Audio("data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdJivrJBhNjVgodDbq2EcBj+a2/gtcgtlfLrMeSwFp+FvD96Pfo3Lx8AAA==");
+alarmAudio.loop = true;
+
+const sysStatus = document.getElementById("sysStatus");
+const alarmBox = document.getElementById("alarmBox");
+const logList = document.getElementById("logList");
+const timeDisplay = document.getElementById("timeDisplay");
+const playPauseBtn = document.getElementById("playPauseBtn");
+
+// ========== 页面初始化 ==========
+window.onload = async () => {
+    videoEl = document.getElementById("videoEl");
+    canvas = document.getElementById("drawCanvas");
+    ctx = canvas.getContext("2d");
+
+    addLog("系统启动，正在初始化AI引擎...", "normal");
+    await initTensorFlow();
+    await loadMoveNetModel();
+    initVideoControls();
+};
+
+// ========== 初始化TensorFlow ==========
+async function initTensorFlow() {
+    try {
+        await tf.setBackend("webgl");
+        await tf.ready();
+        addLog(`TensorFlow引擎就绪，加速模式：${tf.getBackend()}`, "normal");
+    } catch (e) {
+        addLog(`WebGL加速失败，切换CPU模式：${e.message}`, "error");
+        await tf.setBackend("cpu");
+        await tf.ready();
+    }
+}
+
+// ========== 加载MoveNet多人模型 ==========
+async function loadMoveNetModel() {
+    try {
+        sysStatus.innerText = "模型加载中...";
+        const config = {
+            modelType: poseDetection.movenet.modelType.MULTIPOSE_LIGHTNING,
+            enableTracking: true,
+            maxPoses: 15
+        };
+        detector = await poseDetection.createDetector(
+            poseDetection.SupportedModels.MoveNet, config
+        );
+        modelLoaded = true;
+        sysStatus.innerText = "系统就绪，等待视频输入";
+        sysStatus.className = "status-box";
+        addLog("✅ MoveNet人体姿态模型加载完成，系统就绪", "normal");
+    } catch (e) {
+        console.error("模型加载失败：", e);
+        addLog(`❌ 模型加载失败：${e.message}`, "error");
+        sysStatus.innerText = "模型加载失败";
+        sysStatus.className = "status-box alarm";
+    }
+}
+
+// ========== 计算视频实际显示区域（修复坐标映射核心） ==========
+function getVideoVisibleRect() {
+    const containerW = canvas.width;
+    const containerH = canvas.height;
+    const videoW = videoEl.videoWidth;
+    const videoH = videoEl.videoHeight;
+    
+    if (!videoW || !videoH) {
+        return { left: 0, top: 0, width: containerW, height: containerH, scale: 1 };
+    }
+    
+    const scale = Math.min(containerW / videoW, containerH / videoH);
+    const visibleW = videoW * scale;
+    const visibleH = videoH * scale;
+    const left = (containerW - visibleW) / 2;
+    const top = (containerH - visibleH) / 2;
+    
+    return { left, top, width: visibleW, height: visibleH, scale };
+}
+
+// ========== 像素坐标转画布坐标（核心修复：像素→归一化→显示区域） ==========
+function pointToCanvas(p, rect) {
+    const normX = p.x / videoEl.videoWidth;
+    const normY = p.y / videoEl.videoHeight;
+    return {
+        x: rect.left + normX * rect.width,
+        y: rect.top + normY * rect.height
+    };
+}
+
+// ========== 画布尺寸同步 ==========
+function syncCanvasSize() {
+    const rect = videoEl.getBoundingClientRect();
+    canvas.width = rect.width;
+    canvas.height = rect.height;
+}
+
+// ========== 视频控制功能 ==========
+function initVideoControls() {
+    // 播放/暂停
+    playPauseBtn.onclick = () => {
+        if (videoEl.paused) {
+            videoEl.play();
+            playPauseBtn.innerText = "暂停";
+        } else {
+            videoEl.pause();
+            playPauseBtn.innerText = "播放";
+        }
+    };
+
+    // 倍速调节
+    document.getElementById("speedSelect").onchange = (e) => {
+        videoEl.playbackRate = parseFloat(e.target.value);
+        addLog(`视频播放速度调整为 ${e.target.value}x`, "normal");
+    };
+
+    // 时间更新
+    videoEl.ontimeupdate = () => {
+        const cur = formatTime(videoEl.currentTime);
+        const dur = formatTime(videoEl.duration || 0);
+        timeDisplay.innerText = `${cur} / ${dur}`;
+    };
+
+    // 确认警情按钮
+    document.getElementById("ackAlarmBtn").onclick = closeAlarm;
+}
+
+function formatTime(seconds) {
+    const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+    const s = Math.floor(seconds % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+}
+
+// ========== 上传视频 ==========
+document.getElementById("uploadBtn").onclick = () => {
+    document.getElementById("videoFile").click();
+};
+
+document.getElementById("videoFile").onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    stopAllSource();
+    
+    if (!modelLoaded) {
+        addLog("⚠️ 模型尚未加载完成，请稍候", "error");
+        return;
+    }
+
+    const url = URL.createObjectURL(file);
+    videoEl.src = url;
+    
+    videoEl.onloadedmetadata = () => {
+        syncCanvasSize();
+        addLog(`加载监控视频：${file.name}，分辨率 ${videoEl.videoWidth}x${videoEl.videoHeight}`, "normal");
+        videoEl.play().then(() => {
+            startDetection();
+            playPauseBtn.innerText = "暂停";
+            addLog("开始AI乘客姿态分析与跌倒检测", "normal");
+        }).catch(err => {
+            addLog(`视频播放失败：${err.message}`, "error");
+        });
+    };
+};
+
+// ========== 开启摄像头 ==========
+document.getElementById("camBtn").onclick = async () => {
+    if (!modelLoaded) {
+        addLog("⚠️ 模型尚未加载完成，请稍候", "error");
+        return;
+    }
+    stopAllSource();
+    
+    try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: { width: 1280, height: 720 }
+        });
+        videoEl.srcObject = mediaStream;
+        videoEl.onloadedmetadata = () => {
+            syncCanvasSize();
+            videoEl.play();
+            startDetection();
+            playPauseBtn.innerText = "暂停";
+            addLog("实时摄像头已开启，站台监控运行中", "normal");
+        };
+    } catch (err) {
+        addLog(`摄像头开启失败：${err.message}`, "error");
+    }
+};
+
+// ========== 停止所有源 ==========
+document.getElementById("stopBtn").onclick = stopAllSource;
+
+function stopAllSource() {
+    detectRunning = false;
+    if (mediaStream) {
+        mediaStream.getTracks().forEach(t => t.stop());
+        mediaStream = null;
+    }
+    videoEl.srcObject = null;
+    videoEl.src = "";
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    closeAlarm();
+    fallConfirmCount = 0;
+    sysStatus.innerText = "检测已停止";
+    sysStatus.className = "status-box loading";
+    timeDisplay.innerText = "00:00 / 00:00";
+    addLog("已停止检测，关闭视频源", "normal");
+}
+
+// ========== 骨骼显示开关 ==========
+document.getElementById("skeletonBtn").onclick = () => {
+    showSkeleton = !showSkeleton;
+    document.getElementById("skeletonBtn").innerText = showSkeleton ? "隐藏骨骼" : "显示骨骼";
+};
+
+// ========== 启动检测循环 ==========
+function startDetection() {
+    if (detectRunning) return;
+    detectRunning = true;
+    detectFrame();
+}
+
+async function detectFrame() {
+    if (!detectRunning) return;
+    
+    if (!videoEl.videoWidth || videoEl.paused || videoEl.ended) {
+        requestAnimationFrame(detectFrame);
+        return;
+    }
+
+    try {
+        if (canvas.width !== videoEl.offsetWidth) {
+            syncCanvasSize();
+        }
+
+        const poses = await detector.estimatePoses(videoEl);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        const rect = getVideoVisibleRect();
+        let hasFall = false;
+        let hasWarning = false;
+
+        if (poses && poses.length > 0) {
+            for (const pose of poses) {
+                const kps = pose.keypoints;
+                if ((pose.score || 0) < 0.2) continue; // 降低阈值，适配地铁遮挡场景
+
+                if (showSkeleton) {
+                    drawSkeleton(kps, rect);
+                }
+
+                const state = judgeFallState(kps);
+                drawPersonBox(kps, state, rect);
+
+                if (state === "fall") hasFall = true;
+                if (state === "warning") hasWarning = true;
+            }
+        }
+
+        // 报警状态机
+        if (hasFall) {
+            fallConfirmCount++;
+            if (fallConfirmCount >= FALL_CONFIRM_FRAMES) {
+                triggerAlarm();
+            } else {
+                sysStatus.innerText = "确认跌倒中...";
+                sysStatus.className = "status-box warning";
+            }
+        } else if (hasWarning) {
+            fallConfirmCount = Math.max(0, fallConfirmCount - 1);
+            sysStatus.innerText = "疑似跌倒预警";
+            sysStatus.className = "status-box warning";
+        } else {
+            fallConfirmCount = Math.max(0, fallConfirmCount - 2);
+            if (!alarmBox.classList.contains("active")) {
+                sysStatus.innerText = "正常监测中";
+                sysStatus.className = "status-box";
+            }
+        }
+
+    } catch (e) {
+        console.error("检测帧错误：", e);
+    }
+
+    requestAnimationFrame(detectFrame);
+}
+
+// ========== 地铁场景优化跌倒判定 ==========
+function judgeFallState(kps) {
+    const minScore = 0.25;
+    const nose = kps[0];
+    const lShoulder = kps[5], rShoulder = kps[6];
+    const lHip = kps[11], rHip = kps[12];
+
+    // 关键点校验
+    if (nose.score < minScore) return "stand";
+    if (lShoulder.score < minScore || rShoulder.score < minScore) return "stand";
+    if (lHip.score < minScore || rHip.score < minScore) return "stand";
+
+    // 肩髋中点
+    const shMidX = (lShoulder.x + rShoulder.x) / 2;
+    const shMidY = (lShoulder.y + rShoulder.y) / 2;
+    const hipMidX = (lHip.x + rHip.x) / 2;
+    const hipMidY = (lHip.y + rHip.y) / 2;
+
+    // 躯干角度
+    const dx = hipMidX - shMidX;
+    const dy = hipMidY - shMidY;
+    const trunkLen = Math.sqrt(dx*dx + dy*dy);
+    if (trunkLen < 0.06 * videoEl.videoHeight) return "stand";
+
+    const angle = Math.abs(Math.atan2(dx, dy)) * 180 / Math.PI;
+
+    // 人体高宽比
+    const valid = kps.filter(p => p.score > minScore);
+    const minY = Math.min(...valid.map(p=>p.y));
+    const maxY = Math.max(...valid.map(p=>p.y));
+    const minX = Math.min(...valid.map(p=>p.x));
+    const maxX = Math.max(...valid.map(p=>p.x));
+    const h = maxY - minY;
+    const w = maxX - minX;
+    if (h < 0.1 * videoEl.videoHeight || w < 0.08 * videoEl.videoWidth) return "stand";
+
+    const aspectRatio = h / w;
+
+    // 完全跌倒：大角度+接近平躺+位置偏低
+    const isFullFall = angle > 70 && aspectRatio < 1.0 && nose.y > 0.7 * videoEl.videoHeight;
+    // 疑似跌倒：中度倾斜
+    const isWarning = angle > 50 || aspectRatio < 1.4;
+
+    if (isFullFall) return "fall";
+    if (isWarning) return "warning";
+    return "stand";
+}
+
+// ========== 绘制标记框（修复坐标） ==========
+function drawPersonBox(kps, state, rect) {
+    const valid = kps.filter(p => p.score > 0.25);
+    if (valid.length < 4) return;
+
+    // 所有关键点转换为画布坐标
+    const points = valid.map(p => pointToCanvas(p, rect));
+    const xs = points.map(p => p.x);
+    const ys = points.map(p => p.y);
+
+    const x = Math.min(...xs) - 10;
+    const y = Math.min(...ys) - 10;
+    const w = Math.max(...xs) - x + 10;
+    const h = Math.max(...ys) - y + 10;
+
+    let color, text;
+    if (state === "fall") {
+        color = "#ef4444";
+        text = "跌倒";
+    } else if (state === "warning") {
+        color = "#f59e0b";
+        text = "疑似跌倒";
+    } else {
+        color = "#22c55e";
+        text = "正常";
+    }
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x, y, w, h);
+
+    // 标签背景
+    ctx.fillStyle = color;
+    const textW = ctx.measureText(text).width + 12;
+    ctx.fillRect(x, y - 22, textW, 22);
+    
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 13px Microsoft YaHei";
+    ctx.fillText(text, x + 6, y - 6);
+}
+
+// ========== 绘制骨骼（修复坐标） ==========
+function drawSkeleton(kps, rect) {
+    const pairs = [
+        [0,1],[0,2],[1,3],[2,4],
+        [5,6],[5,7],[7,9],[6,8],[8,10],
+        [11,12],[11,13],[13,15],[12,14],[14,16],
+        [5,11],[6,12]
+    ];
+
+    ctx.strokeStyle = "#60a5fa";
+    ctx.lineWidth = 2;
+
+    for (const [a, b] of pairs) {
+        const p1 = kps[a], p2 = kps[b];
+        if (p1.score > 0.25 && p2.score > 0.25) {
+            const pos1 = pointToCanvas(p1, rect);
+            const pos2 = pointToCanvas(p2, rect);
+            ctx.beginPath();
+            ctx.moveTo(pos1.x, pos1.y);
+            ctx.lineTo(pos2.x, pos2.y);
+            ctx.stroke();
+        }
+    }
+
+    ctx.fillStyle = "#ffffff";
+    for (const p of kps) {
+        if (p.score > 0.25) {
+            const pos = pointToCanvas(p, rect);
+            ctx.beginPath();
+            ctx.arc(pos.x, pos.y, 3, 0, Math.PI*2);
+            ctx.fill();
+        }
+    }
+}
+
+// ========== 触发侧栏报警 ==========
+function triggerAlarm() {
+    if (alarmBox.classList.contains("active")) return;
+    const now = new Date().toLocaleString();
+    document.getElementById("alarmTime").innerText = now;
+    
+    alarmBox.classList.add("active");
+    alarmAudio.play().catch(()=>{});
+    
+    sysStatus.innerText = "⚠️ 检测到乘客跌倒！";
+    sysStatus.className = "status-box alarm";
+    addLog(`【紧急报警】${now} 站台B区识别到乘客完全跌倒`, "fall");
+}
+
+// ========== 关闭报警 ==========
+function closeAlarm() {
+    alarmBox.classList.remove("active");
+    alarmAudio.pause();
+    alarmAudio.currentTime = 0;
+    fallConfirmCount = 0;
+    sysStatus.innerText = "正常监测中";
+    sysStatus.className = "status-box";
+    addLog("警情已确认，警报解除", "normal");
+}
+
+// ========== 日志功能 ==========
+function addLog(text, type = "normal") {
+    const item = document.createElement("div");
+    item.className = `log-item log-${type}`;
+    const time = new Date().toLocaleTimeString();
+    item.innerText = `[${time}] ${text}`;
+    logList.prepend(item);
+    console.log(`[${time}] ${text}`);
+}
+
+// 窗口缩放同步
+window.addEventListener("resize", () => {
+    if (videoEl.videoWidth) syncCanvasSize();
+});
+</script>
+</body>
+</html>
